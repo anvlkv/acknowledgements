@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use cargo_toml::{Dependency, Manifest};
@@ -448,8 +448,8 @@ async fn run() -> anyhow::Result<()> {
         }
     }
 
-    _ = out.await??;
-    _ = out_ecosystem.await??;
+    out.await??;
+    out_ecosystem.await??;
 
     let (contrib_sx, mut contrib_rx) = unbounded_channel();
 
@@ -645,8 +645,8 @@ async fn run() -> anyhow::Result<()> {
         }
     }
 
-    _ = out_gh.await??;
-    _ = out_gl.await??;
+    out_gh.await??;
+    out_gl.await??;
 
     println!("Got all data. generating...");
 
@@ -882,20 +882,25 @@ fn plural_helper(
 ) -> handlebars::HelperResult {
     let count = h
         .param(0)
-        .map(|p| p.value().as_number().map(|p| p.as_u64()))
-        .flatten()
-        .flatten()
+        .and_then(|p| p.value().as_number())
+        .and_then(|p| p.as_u64())
         .ok_or(handlebars::RenderErrorReason::MissingVariable(Some(
             "expected count param".to_string(),
         )))?;
 
-    let singular = h.param(1).map(|p| p.value().as_str()).flatten().ok_or(
-        handlebars::RenderErrorReason::MissingVariable(Some("expected singular param".to_string())),
-    )?;
+    let singular = h
+        .param(1)
+        .and_then(|p| p.value().as_str())
+        .ok_or(handlebars::RenderErrorReason::MissingVariable(Some(
+            "expected singular param".to_string(),
+        )))?;
 
-    let plural = h.param(2).map(|p| p.value().as_str()).flatten().ok_or(
-        handlebars::RenderErrorReason::MissingVariable(Some("expected plural param".to_string())),
-    )?;
+    let plural = h
+        .param(2)
+        .and_then(|p| p.value().as_str())
+        .ok_or(handlebars::RenderErrorReason::MissingVariable(Some(
+            "expected plural param".to_string(),
+        )))?;
 
     if count == 1 {
         out.write(singular)?;
@@ -1037,9 +1042,9 @@ async fn clear_cache() -> anyhow::Result<()> {
     anyhow::Ok(())
 }
 
-fn manifest_deps(path: &PathBuf, depth: &Breadth) -> anyhow::Result<Vec<(String, Dependency)>> {
-    let manifest = Manifest::from_path(path.as_path()).or_else(|_| {
-        let mut path = path.clone();
+fn manifest_deps(path: &Path, depth: &Breadth) -> anyhow::Result<Vec<(String, Dependency)>> {
+    let manifest = Manifest::from_path(path).or_else(|_| {
+        let mut path = path.to_path_buf();
         path.push("Cargo.toml");
         Manifest::from_path(path.as_path())
     })?;
@@ -1083,7 +1088,7 @@ fn manifest_deps(path: &PathBuf, depth: &Breadth) -> anyhow::Result<Vec<(String,
         }
 
         for member in workspace.members.iter() {
-            let mut member_path = path.clone();
+            let mut member_path = path.to_path_buf();
             member_path.push(member);
             deps.extend(manifest_deps(&member_path, depth)?);
         }

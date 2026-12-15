@@ -2,7 +2,6 @@
 name = "acknowledgements-rs"
 version = "2.1.0"
 edition = "2021"
-authors = ["a.nvlkv <acknowledgements_rs@proton.me>"]
 license = "CC-BY-4.0"
 repository = "https://github.com/anvlkv/acknowledgements"
 description = "acknowledge is a simple CLI tool to analyze dependencies of a Cargo (rust) project and produce an ACKNOWLEDGEMENTS.md file listing (major) contributors of your dependencies"
