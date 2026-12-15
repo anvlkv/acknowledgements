@@ -49,6 +49,10 @@ struct Args {
     #[arg(short, long)]
     gh_token: Option<String>,
 
+    /// Email address for the ecosyste.ms polite pool, which avoids rate limits.
+    #[arg(long)]
+    mailto: Option<String>,
+
     /// Output file path, defaults to project path if not provided
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -87,6 +91,24 @@ struct Args {
 enum Commands {
     /// Clears cache
     ClearCache,
+    /// Writes a default .acknowledgementsrc file
+    CreateRc {
+        /// File or directory to write to, defaults to ./.acknowledgementsrc
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+        /// Format to record in the config
+        #[arg(short, long, default_value_t = Format::NameAndCount)]
+        format: Format,
+    },
+    /// Writes a starter template for the selected format
+    CreateTemplate {
+        /// File or directory to write to, defaults to ./template.md
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+        /// Format the template is tailored for
+        #[arg(short, long, default_value_t = Format::NameAndCount)]
+        format: Format,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, strum_macros::Display, strum_macros::EnumString)]
@@ -98,6 +120,16 @@ enum Format {
     DepAndNames,
     /// Name of the contributor, names of dependencies where they contributed
     NameAndDeps,
+}
+
+impl Format {
+    fn kebab_name(self) -> &'static str {
+        match self {
+            Format::NameAndCount => "name-and-count",
+            Format::DepAndNames => "dep-and-names",
+            Format::NameAndDeps => "name-and-deps",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, strum_macros::Display, strum_macros::EnumString)]
@@ -127,6 +159,7 @@ struct RcFile {
     output: Option<PathBuf>,
     template: Option<PathBuf>,
     gh_token: Option<String>,
+    mailto: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -186,6 +219,10 @@ async fn run() -> anyhow::Result<()> {
     if let Some(command) = args.command.take() {
         match command {
             Commands::ClearCache => return clear_cache().await,
+            Commands::CreateRc { path, format } => return create_rc(path, format).await,
+            Commands::CreateTemplate { path, format } => {
+                return create_template(path, format).await
+            }
         }
     }
 
@@ -299,6 +336,16 @@ async fn run() -> anyhow::Result<()> {
         }
     }
 
+    let mailto = args
+        .mailto
+        .or(read_cached::<Option<String>>("ecosyste_ms_mailto")
+            .await
+            .flatten());
+
+    if let Some(email) = mailto.as_ref() {
+        write_cached("ecosyste_ms_mailto", Some(email.clone())).await;
+    }
+
     let (repo_sx, mut repo_rx) = unbounded_channel();
 
     let out = tokio::spawn({
@@ -355,8 +402,12 @@ async fn run() -> anyhow::Result<()> {
 
             println!("fetching ecosyste.ms data for: {name}");
 
-            let url = format!("https://packages.ecosyste.ms/api/v1/packages/lookup?purl={purl}");
-            let response = reqwest::get(&url).await?;
+            let mut url = Url::parse("https://packages.ecosyste.ms/api/v1/packages/lookup")?;
+            url.query_pairs_mut().append_pair("purl", &purl);
+            if let Some(email) = mailto.as_deref() {
+                url.query_pairs_mut().append_pair("mailto", email);
+            }
+            let response = reqwest::get(url).await?;
 
             if !response.status().is_success() {
                 eprintln!(
@@ -886,6 +937,97 @@ where
     }
 }
 
+fn resolve_output_path(path: Option<PathBuf>, default_name: &str) -> PathBuf {
+    match path {
+        Some(path) if path.is_dir() => path.join(default_name),
+        Some(path) => path,
+        None => PathBuf::from(default_name),
+    }
+}
+
+async fn create_rc(path: Option<PathBuf>, format: Format) -> anyhow::Result<()> {
+    let path = resolve_output_path(path, RC_NAME);
+    if path.exists() {
+        anyhow::bail!("{} already exists", path.display());
+    }
+
+    let content = format!(
+        "# Acknowledgements configuration file.\n\
+# Options passed on the command line take precedence over this file.\n\
+\n\
+format = \"{}\"\n\
+# breadth = \"non-opt\"\n\
+# mention = false\n\
+# contributions-threshold = 2\n\
+# paths = [\".\"]\n\
+# sources = [\"https://github.com/foo/bar\"]\n\
+# output = \"ACKNOWLEDGEMENTS.md\"\n\
+# template = \"template.md\"\n\
+# gh-token = \"...\"\n\
+# mailto = \"you@example.com\"\n",
+        format.kebab_name()
+    );
+
+    fs::write(&path, content).await?;
+    println!("wrote default config to {}", path.display());
+    anyhow::Ok(())
+}
+
+async fn create_template(path: Option<PathBuf>, format: Format) -> anyhow::Result<()> {
+    let path = resolve_output_path(path, "template.md");
+    if path.exists() {
+        anyhow::bail!("{} already exists", path.display());
+    }
+
+    fs::write(&path, default_template(format)).await?;
+    println!("wrote template to {}", path.display());
+    anyhow::Ok(())
+}
+
+/// A starter Handlebars template tailored to a single output format.
+fn default_template(format: Format) -> String {
+    let header = r#"# Acknowledgements
+
+I hereby express my sincere gratitude and appreciation for the code contributions made by other individuals to my direct dependencies. Without their tireless efforts, my work would not be possible, and I am deeply grateful for their contributions to the advancement of our collective knowledge.
+
+## Thank you 🙏
+
+"#;
+
+    let body = match format {
+        Format::NameAndCount => {
+            r#"{{#each thank}}
+- {{#if profile_url}}**[{{#if @root.mention}}@{{/if}}{{name}}]({{profile_url}})**{{else}}**{{name}}**{{/if}} for their {{count}} {{plural count 'contribution' 'contributions'}}
+{{/each}}
+"#
+        }
+        Format::DepAndNames => {
+            r#"{{#each thank}}
+- Contributors of `{{crate_name}}`: {{#each contributors}}{{#if this.[1]}}**[{{#if @root.mention}}@{{/if}}{{this.[0]}}]({{this.[1]}})**{{else}}**{{this.[0]}}**{{/if}}{{#unless @last}}, {{/unless}}{{/each}}
+{{/each}}
+"#
+        }
+        Format::NameAndDeps => {
+            r#"{{#each thank}}
+- {{#if profile_url}}**[{{#if @root.mention}}@{{/if}}{{name}}]({{profile_url}})**{{else}}**{{name}}**{{/if}} for their contributions to: {{#each crates}}`{{this}}`{{#unless @last}}, {{/unless}}{{/each}}
+{{/each}}
+"#
+        }
+    };
+
+    let footer = r#"
+{{#if others}}
+And {{others}} other cool humans for their contributions, who haven't made it to this list yet.
+{{/if}}
+
+---
+
+This file was generated using [`acknowledge` CLI](https://crates.io/crates/acknowledgements-rs). Thank you for acknowledging the contributors!
+"#;
+
+    format!("{header}{body}{footer}")
+}
+
 async fn clear_cache() -> anyhow::Result<()> {
     if let Some(dir) = dirs::cache_dir() {
         let mut path = dir.clone();
@@ -1040,6 +1182,11 @@ fn apply_rc(matches: &clap::ArgMatches, args: &mut Args) -> anyhow::Result<()> {
     if !from_cli("gh_token") {
         if let Some(v) = rc.gh_token {
             args.gh_token = Some(v);
+        }
+    }
+    if !from_cli("mailto") {
+        if let Some(v) = rc.mailto {
+            args.mailto = Some(v);
         }
     }
 

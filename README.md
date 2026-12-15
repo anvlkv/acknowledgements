@@ -18,8 +18,10 @@ acknowledge is a simple CLI tool to analyze dependencies of a Cargo (rust) proje
 Usage: acknowledge [OPTIONS] [COMMAND]
 
 Commands:
-  clear-cache  Clears cache
-  help         Print this message or the help of the given subcommand(s)
+  clear-cache      Clears cache
+  create-rc        Writes a default .acknowledgementsrc file
+  create-template  Writes a starter template for the selected format
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
   -p, --path <PATH>...
@@ -28,6 +30,8 @@ Options:
           set in a `.acknowledgementsrc`
   -g, --gh-token <GH_TOKEN>
           Running Acknowledgements on any project of reasonable size you're likely to face rate limits. Please provide a personal access token
+      --mailto <MAILTO>
+          Email address for the ecosyste.ms polite pool, which avoids rate limits
   -o, --output <OUTPUT>
           Output file path, defaults to project path if not provided
   -m, --mention
@@ -62,6 +66,19 @@ acknowledge -p ./backend -p ./frontend
 Each path is analysed independently; the ecosystem (Cargo or npm) is detected from the
 manifest present in it. The default output is written next to the first path.
 
+#### Scaffolding config and templates
+
+`create-rc` writes a default `.acknowledgementsrc`, and `create-template` writes a starter
+Handlebars template. Both accept `-p/--path` (file or directory, defaulting to the current
+directory) and `-f/--format` to pick the format:
+
+```
+acknowledge create-rc --path . --format DepAndNames
+acknowledge create-template --path ./my-template.md --format NameAndDeps
+```
+
+Existing files are not overwritten.
+
 #### Config file
 
 Instead of passing every option on the command line, put defaults in a `.acknowledgementsrc`
@@ -78,6 +95,7 @@ mention = true
 contributions-threshold = 3
 output = "ACKNOWLEDGEMENTS.md"
 template = "my-template.md"
+mailto = "you@example.com"
 ```
 
 Keys and enum values are kebab-case (e.g. `build-and-dev`, `name-and-count`); on the command
@@ -86,6 +104,10 @@ line the same options use the variant names shown below (e.g. `-b BuildAndDev`).
 #### Github access token
 
 Be sure to provide one if you're waiting for limit reset for too long or too often. No permissions are needed for this token.
+
+#### ecosyste.ms polite pool
+
+Provide `--mailto you@example.com` (or set `mailto` in `.acknowledgementsrc`) so ecosyste.ms can place your requests in their priority polite pool and avoid rate limits. The address is remembered in the cache like the GitHub token.
 
 #### Sources
 
